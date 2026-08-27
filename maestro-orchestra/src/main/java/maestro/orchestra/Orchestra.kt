@@ -20,6 +20,8 @@
 package maestro.orchestra
 
 import kotlinx.coroutines.CancellationException
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.yield
@@ -430,6 +432,7 @@ class Orchestra(
             is RepeatCommand -> repeatCommand(command, maestroCommand, config)
             is DefineVariablesCommand -> defineVariablesCommand(command)
             is RunScriptCommand -> runScriptCommand(command)
+            is RunShellCommand -> runShellCommand(command)
             is EvalScriptCommand -> evalScriptCommand(command)
             is ApplyConfigurationCommand -> false
             is WaitForAnimationToEndCommand -> waitForAnimationToEndCommand(command)
@@ -704,6 +707,60 @@ class Orchestra(
         } else {
             throw CommandSkipped
         }
+    }
+
+    private suspend fun runShellCommand(command: RunShellCommand): Boolean {
+        if (!evaluateCondition(command.condition, commandOptional = command.optional)) {
+            throw CommandSkipped
+        }
+
+        val timeoutMs = command.timeoutMs ?: SHELL_COMMAND_DEFAULT_TIMEOUT_MS
+
+        val process = ProcessBuilder("sh", "-c", command.command)
+            .redirectErrorStream(true)
+            .also { it.environment().putAll(command.env) }
+            .start()
+
+        // stdout is drained on its own thread: reading it inline blocks until the
+        // process closes the stream, which would make the timeout below unreachable
+        // for exactly the hanging command it exists to catch.
+        val captured = StringBuilder()
+        val drain = thread(name = "maestro-runShell") {
+            process.inputStream.bufferedReader().forEachLine { line ->
+                synchronized(captured) {
+                    if (captured.length < SHELL_COMMAND_MAX_OUTPUT) captured.appendLine(line)
+                }
+            }
+        }
+
+        if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly()
+            drain.join(SHELL_COMMAND_DRAIN_TIMEOUT_MS)
+            throw MaestroException.ShellCommandFailure(
+                "Shell command timed out after ${timeoutMs}ms: ${command.command}"
+            )
+        }
+        drain.join(SHELL_COMMAND_DRAIN_TIMEOUT_MS)
+
+        val output = synchronized(captured) { captured.toString() }.trim()
+
+        // Bound the variable even on failure: a flow that inspects what went wrong
+        // still needs what the command printed.
+        command.outputVariable?.let { jsEngine.putEnv(it, output) }
+
+        val exitCode = process.exitValue()
+        if (exitCode != 0) {
+            throw MaestroException.ShellCommandFailure(
+                buildString {
+                    append("Shell command failed with exit code $exitCode: ${command.command}")
+                    if (output.isNotEmpty()) append("\n$output")
+                }
+            )
+        }
+
+        // A shell command is run precisely to change something the app can observe,
+        // so treat it as mutating the hierarchy.
+        return true
     }
 
     private suspend fun waitForAnimationToEndCommand(command: WaitForAnimationToEndCommand): Boolean {
@@ -1803,6 +1860,13 @@ class Orchestra(
         val REGEX_OPTIONS = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL, RegexOption.MULTILINE)
 
         private const val MAX_ERASE_CHARACTERS = 50
+
+        // A flow that hangs forever on a shell call is worse than one that fails:
+        // CI sits on it until the job times out with nothing to show.
+        private const val SHELL_COMMAND_DEFAULT_TIMEOUT_MS = 30_000L
+        private const val SHELL_COMMAND_DRAIN_TIMEOUT_MS = 1_000L
+        // Caps what is kept from a command that prints without stopping.
+        private const val SHELL_COMMAND_MAX_OUTPUT = 64 * 1024
         private const val MAX_RETRIES_ALLOWED = 3
         private val logger = LoggerFactory.getLogger(Orchestra::class.java)
     }

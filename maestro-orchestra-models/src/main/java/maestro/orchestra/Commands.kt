@@ -1035,6 +1035,33 @@ data class RunScriptCommand(
     }
 }
 
+data class RunShellCommand(
+    val command: String,
+    val outputVariable: String? = null,
+    val env: Map<String, String> = emptyMap(),
+    val timeoutMs: Long? = null,
+    val condition: Condition?,
+    override val label: String? = null,
+    override val optional: Boolean = false,
+) : Command {
+
+    override val originalDescription: String
+        get() = if (condition == null) {
+            "Run shell command $command"
+        } else {
+            "Run shell command $command when ${condition.description()}"
+        }
+
+    override fun evaluateScripts(jsEngine: JsEngine): Command {
+        return copy(
+            command = command.evaluateScripts(jsEngine),
+            env = env.evaluateScripts(jsEngine, "env"),
+            condition = condition?.evaluateScripts(jsEngine),
+            label = label?.evaluateScripts(jsEngine)
+        )
+    }
+}
+
 data class WaitForAnimationToEndCommand(
     val timeout: String?,
     override val label: String? = null,

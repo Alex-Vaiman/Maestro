@@ -55,6 +55,7 @@ import maestro.orchestra.RepeatCommand
 import maestro.orchestra.RetryCommand
 import maestro.orchestra.RunFlowCommand
 import maestro.orchestra.RunScriptCommand
+import maestro.orchestra.RunShellCommand
 import maestro.orchestra.ScrollCommand
 import maestro.orchestra.ScrollUntilVisibleCommand
 import maestro.orchestra.SetAirplaneModeCommand
@@ -131,6 +132,7 @@ data class YamlFluentCommand(
     val copyTextFrom: YamlElementSelectorUnion? = null,
     val setClipboard: YamlSetClipboard? = null,
     val runScript: YamlRunScript? = null,
+    val runShell: YamlRunShell? = null,
     val waitForAnimationToEnd: YamlWaitForAnimationToEndCommand? = null,
     val evalScript: YamlEvalScript? = null,
     val scrollUntilVisible: YamlScrollUntilVisible? = null,
@@ -414,6 +416,20 @@ data class YamlFluentCommand(
                     )
                 )
             }
+
+            runShell != null -> listOf(
+                MaestroCommand(
+                    RunShellCommand(
+                        command = runShell.command,
+                        outputVariable = runShell.output,
+                        env = runShell.env,
+                        timeoutMs = runShell.timeout,
+                        condition = runShell.`when`?.toCondition(),
+                        label = runShell.label,
+                        optional = runShell.optional,
+                    )
+                )
+            )
 
             waitForAnimationToEnd != null -> listOf(
                 MaestroCommand(
