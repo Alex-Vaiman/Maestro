@@ -1035,7 +1035,11 @@ data class CliVersion(
         private val COMPARATOR = compareBy<CliVersion>({ it.major }, { it.minor }, { it.patch })
 
         fun parse(versionString: String): CliVersion? {
-            val parts = versionString.split('.')
+            // Tolerate a semver pre-release suffix such as "2.8.0-bringoz.1".
+            // Only the numeric core is meaningful for ordering, and rejecting
+            // the whole string makes every run of a suffixed build print a
+            // version warning.
+            val parts = versionString.substringBefore('-').split('.')
             if (parts.size != 3) return null
             val major = parts[0].toIntOrNull() ?: return null
             val minor = parts[1].toIntOrNull() ?: return null
